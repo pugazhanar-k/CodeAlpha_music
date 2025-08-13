@@ -1,0 +1,212 @@
+<!-- Single-file Music Player: save as player.html and open in browser -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Custom Music Player (single file)</title>
+  <style>
+    :root{
+      --bg:#071022;--card:#0b1220;--accent:#6ee7b7;--muted:#9aa4b2;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071022 0%, #07112a 100%);color:#e6eef6;display:flex;align-items:center;justify-content:center;padding:28px}
+    .wrap{width:100%;max-width:920px;display:grid;grid-template-columns:1fr 300px;gap:20px}
+    .player{display:flex;gap:18px;background:rgba(255,255,255,0.02);padding:18px;border-radius:12px;align-items:center}
+    .cover{width:150px;height:150px;background:linear-gradient(135deg,#0b1220 0%, rgba(255,255,255,0.02) 100%);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:48px;color:var(--muted)}
+    .info{flex:1}
+    .meta h2{margin:0 0 6px 0;font-size:20px}
+    .meta p{margin:0;font-size:13px;color:var(--muted)}
+    .controls{display:flex;gap:10px;margin:16px 0}
+    .controls button{background:transparent;border:1px solid rgba(255,255,255,0.06);color:inherit;padding:10px 14px;border-radius:8px;font-size:18px;cursor:pointer}
+    .controls button:active{transform:translateY(1px)}
+    .progress-wrap{display:flex;align-items:center;gap:10px}
+    .progress-wrap input[type=range]{flex:1}
+    .more-controls{display:flex;align-items:center;gap:14px;margin-top:12px}
+    .more-controls input[type=range]{width:120px}
+    .playlist-section{background:rgba(255,255,255,0.02);padding:14px;border-radius:12px}
+    .playlist{list-style:none;padding:0;margin:8px 0 0 0;max-height:420px;overflow:auto}
+    .playlist li{padding:8px;border-radius:8px;margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+    .playlist li:hover{background:rgba(255,255,255,0.02)}
+    .playlist li.active{background:linear-gradient(90deg, rgba(110,231,183,0.12), rgba(110,231,183,0.06));border-left:3px solid var(--accent)}
+    .small{font-size:12px;color:var(--muted)}
+    .playlist-actions{display:flex;gap:8px;align-items:center;margin-top:12px}
+    input[type=file]{background:transparent;color:inherit}
+    footer{margin-top:12px;font-size:12px;color:var(--muted)}
+    @media (max-width:900px){.wrap{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="player">
+      <div class="cover" id="cover">♪</div>
+      <div class="info">
+        <div class="meta">
+          <h2 id="title">No song loaded</h2>
+          <p id="artist">—</p>
+        </div>
+
+        <div class="controls">
+          <button id="prev" title="Previous">⟸</button>
+          <button id="play" title="Play/Pause">▶</button>
+          <button id="next" title="Next">⟹</button>
+        </div>
+
+        <div class="progress-wrap">
+          <span id="currentTime">0:00</span>
+          <input id="progress" type="range" min="0" max="100" value="0" step="0.1" />
+          <span id="duration">0:00</span>
+        </div>
+
+        <div class="more-controls">
+          <label class="volume">Vol
+            <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" />
+          </label>
+          <label>Autoplay <input id="autoplay" type="checkbox" /></label>
+          <label>Loop <input id="loop" type="checkbox" /></label>
+        </div>
+
+        <div class="playlist-actions">
+          <input id="filePicker" type="file" accept="audio/*" multiple />
+          <button id="clearPlaylist">Clear</button>
+        </div>
+
+        <footer>Tip: press <strong>Space</strong> to toggle play/pause.</footer>
+      </div>
+    </section>
+
+    <section class="playlist-section">
+      <h3>Playlist</h3>
+      <ul id="playlist" class="playlist"></ul>
+    </section>
+  </main>
+
+  <audio id="audio" preload="metadata"></audio>
+
+  <script>
+    // Single-file music player script
+    const audio = document.getElementById('audio');
+    const playBtn = document.getElementById('play');
+    const prevBtn = document.getElementById('prev');
+    const nextBtn = document.getElementById('next');
+    const titleEl = document.getElementById('title');
+    const artistEl = document.getElementById('artist');
+    const durationEl = document.getElementById('duration');
+    const currentTimeEl = document.getElementById('currentTime');
+    const progress = document.getElementById('progress');
+    const volume = document.getElementById('volume');
+    const autoplay = document.getElementById('autoplay');
+    const loop = document.getElementById('loop');
+    const playlistEl = document.getElementById('playlist');
+    const filePicker = document.getElementById('filePicker');
+    const clearBtn = document.getElementById('clearPlaylist');
+    const cover = document.getElementById('cover');
+
+    let playlist = []; // {title, artist, src, file, duration}
+    let currentIndex = -1;
+    let isPlaying = false;
+
+    function formatTime(s){
+      if (!isFinite(s)) return '0:00';
+      const mins = Math.floor(s/60);
+      const secs = Math.floor(s%60).toString().padStart(2,'0');
+      return `${mins}:${secs}`;
+    }
+
+    function escapeHtml(str){return String(str||'').replace(/[&<>\"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+
+    function renderPlaylist(){
+      playlistEl.innerHTML='';
+      playlist.forEach((t,i)=>{
+        const li=document.createElement('li');
+        li.innerHTML=`<div><strong>${escapeHtml(t.title)}</strong><div class='small'>${escapeHtml(t.artist)}</div></div><div class='small'>${t.duration?formatTime(t.duration):''}</div>`;
+        li.classList.toggle('active', i===currentIndex);
+        li.addEventListener('click', ()=>{ loadTrack(i); });
+        playlistEl.appendChild(li);
+      });
+    }
+
+    function loadTrack(index){
+      if (index<0||index>=playlist.length) return;
+      const t = playlist[index];
+      currentIndex = index;
+      audio.src = t.src;
+      titleEl.textContent = t.title || 'Unknown title';
+      artistEl.textContent = t.artist || 'Unknown artist';
+      durationEl.textContent = '0:00';
+      currentTimeEl.textContent = '0:00';
+      progress.value = 0; progress.max = 100;
+      // cover: try to show file extension / small hint
+      cover.textContent = t.title.charAt(0).toUpperCase() || '♪';
+      renderPlaylist();
+      if (autoplay.checked || isPlaying) audio.play().catch(()=>{});
+    }
+
+    function playPause(){ if (!audio.src) return; if (audio.paused) audio.play(); else audio.pause(); }
+
+    playBtn.addEventListener('click', playPause);
+    prevBtn.addEventListener('click', ()=>{ if (!playlist.length) return; currentIndex = (currentIndex-1+playlist.length)%playlist.length; loadTrack(currentIndex); });
+    nextBtn.addEventListener('click', ()=>{ if (!playlist.length) return; currentIndex = (currentIndex+1)%playlist.length; loadTrack(currentIndex); });
+
+    audio.addEventListener('play', ()=>{ isPlaying=true; playBtn.textContent='▮▮'; });
+    audio.addEventListener('pause', ()=>{ isPlaying=false; playBtn.textContent='▶'; });
+
+    audio.addEventListener('loadedmetadata', ()=>{ durationEl.textContent = formatTime(audio.duration); progress.max = audio.duration || 0; // update playlist item's stored duration
+      if (currentIndex>=0 && playlist[currentIndex]) playlist[currentIndex].duration = audio.duration; renderPlaylist(); });
+
+    audio.addEventListener('timeupdate', ()=>{ currentTimeEl.textContent = formatTime(audio.currentTime); if (!progress.dragging) progress.value = audio.currentTime; });
+
+    progress.addEventListener('input', e=>{ currentTimeEl.textContent = formatTime(e.target.value); progress.dragging = true; });
+    progress.addEventListener('change', e=>{ audio.currentTime = Number(e.target.value); progress.dragging = false; });
+
+    volume.addEventListener('input', e=>{ audio.volume = Number(e.target.value); });
+    audio.volume = Number(volume.value);
+
+    autoplay.addEventListener('change', ()=>{ audio.autoplay = autoplay.checked; });
+    loop.addEventListener('change', ()=>{ audio.loop = loop.checked; });
+
+    audio.addEventListener('ended', ()=>{
+      if (audio.loop) return; // browser will handle if loop true
+      if (currentIndex < playlist.length -1){ currentIndex++; loadTrack(currentIndex); }
+      else if (autoplay.checked && playlist.length>0){ currentIndex = 0; loadTrack(currentIndex); }
+      else audio.pause();
+    });
+
+    filePicker.addEventListener('change', async (e)=>{
+      const files = Array.from(e.target.files || []);
+      for (const f of files){
+        const src = URL.createObjectURL(f);
+        const title = f.name.replace(/\.[^/.]+$/,'');
+        const artist = '';
+        const track = {title, artist, src, file: f, duration: null};
+        playlist.push(track);
+        // probe duration
+        const probe = new Audio(); probe.src = src;
+        await new Promise(res=>{
+          const tidy = ()=>{ probe.removeEventListener('loadedmetadata', onload); setTimeout(res,0); };
+          const onload = ()=>{ track.duration = probe.duration; tidy(); };
+          probe.addEventListener('loadedmetadata', onload);
+          setTimeout(tidy, 1500);
+        });
+      }
+      renderPlaylist();
+      if (currentIndex === -1 && playlist.length>0) loadTrack(0);
+      filePicker.value = '';
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      playlist.forEach(t=>{ if (t.src && t.file) URL.revokeObjectURL(t.src); });
+      playlist = []; currentIndex = -1; audio.src = ''; titleEl.textContent='No song loaded'; artistEl.textContent='—'; renderPlaylist();
+    });
+
+    window.addEventListener('keydown',(e)=>{ if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT'){ e.preventDefault(); playPause(); } });
+
+    // expose helper to add external track programmatically
+    function addExternalTrack({title, artist, url}){ playlist.push({title, artist, src: url, duration: null}); renderPlaylist(); if (currentIndex === -1) loadTrack(0); }
+    window._player = {playlist, addExternalTrack};
+
+    // small demo: you can uncomment to add online sample tracks (CORS permitting)
+    // addExternalTrack({title:'Sample (royalty-free)', artist:'Artist', url:'https://www.example.com/path/to/song.mp3'});
+  </script>
+</body>
+</html>
